@@ -40,13 +40,18 @@ namespace litert::lm {
 //     cancellation exception is caught.
 // - complete_message_callback: Will also be called in addition to
 //     user_callback when the task is completed.
+// - channel_budget_exceeded_callback: Will be called when a channel exceeds
+//     its max_tokens budget. The callback receives the channel's end delimiter
+//     string so the caller can prefill it and restart decode.
 absl::AnyInvocable<void(absl::StatusOr<Responses>)> CreateInternalCallback(
     const ModelDataProcessor& model_data_processor,
     DataProcessorArguments processor_args, const std::vector<Channel>& channels,
     absl::AnyInvocable<void(absl::StatusOr<Message>)> user_callback,
     absl::AnyInvocable<void()> cancel_callback = nullptr,
     absl::AnyInvocable<void(Message)> complete_message_callback = nullptr,
-    const std::optional<std::string>& open_channel_name = std::nullopt);
+    const std::optional<std::string>& open_channel_name = std::nullopt,
+    absl::AnyInvocable<void(std::string channel_end_delimiter)>
+        channel_budget_exceeded_callback = nullptr);
 
 }  // namespace litert::lm
 

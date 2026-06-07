@@ -217,6 +217,7 @@ internal object LiteRtLmJni {
     overwritePromptTemplate: String?,
     loraPath: String?,
     audioLoraPath: String?,
+    maxThinkingTokens: Int,
   ): Long
 
   /**

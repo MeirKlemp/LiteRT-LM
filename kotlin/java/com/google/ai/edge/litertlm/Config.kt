@@ -24,13 +24,20 @@ import com.google.gson.JsonObject
  *   [Message.channels] with the [channelName] as the key.
  * @property start A string that marks the start of the channel.
  * @property end A string that marks the end of the channel.
+ * @property maxTokens The maximum of tokens to generate for this channel.
  */
-data class Channel(val channelName: String, val start: String, val end: String) {
+data class Channel(
+  val channelName: String,
+  val start: String,
+  val end: String,
+  val maxTokens: Int? = null,
+) {
   internal fun toJson() =
     JsonObject().apply {
       addProperty("channel_name", channelName)
       addProperty("start", start)
       addProperty("end", end)
+      maxTokens?.let { addProperty("max_tokens", it) }
     }
 }
 
@@ -111,6 +118,7 @@ data class EngineConfig(
  *   Channel content will be written to [Message.channels] with the [Channel.channelName] as the
  *   key. If `null`, uses the default channel configuration from the `LlmMetadata`. If empty,
  *   channels will be disabled.
+ * @property maxThinkingTokens The maximum number of tokens for the thinking/thought channel.
  * @property extraContext Optional context passed to the prompt template rendering.
  */
 data class ConversationConfig
@@ -122,6 +130,7 @@ constructor(
   val samplerConfig: SamplerConfig? = null,
   val automaticToolCalling: Boolean = true,
   val channels: List<Channel>? = null,
+  val maxThinkingTokens: Int? = null,
   val extraContext: Map<String, Any> = emptyMap(),
   val loraConfig: LoraConfig? = null,
 )

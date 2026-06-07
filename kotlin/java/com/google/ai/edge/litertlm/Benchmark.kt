@@ -85,6 +85,7 @@ fun benchmark(
         ExperimentalFlags.overwritePromptTemplate,
         null, // loraPath
         null, // audioLoraPath
+        0, // maxThinkingTokens
       )
 
     Conversation(conversationHandle).use { conversation ->

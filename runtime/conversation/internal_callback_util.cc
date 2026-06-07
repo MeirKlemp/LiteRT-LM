@@ -151,12 +151,14 @@ std::vector<Channel> GetChannels(const ModelDataProcessor& model_data_processor,
   // Add the tool call channel if the code fence start is not empty.
   if (!model_data_processor.CodeFenceStart().empty()) {
     channels.push_back({"", std::string(model_data_processor.CodeFenceStart()),
-                        std::string(model_data_processor.CodeFenceEnd())});
+                        std::string(model_data_processor.CodeFenceEnd()),
+                        /*max_tokens=*/std::nullopt});
   }
   // Add the custom channels.
   for (const auto& channel : custom_channels) {
     if (!channel.start.empty()) {
-      channels.push_back({channel.channel_name, channel.start, channel.end});
+      channels.push_back({channel.channel_name, channel.start, channel.end,
+                          channel.max_tokens});
     }
   }
   return channels;
@@ -245,12 +247,15 @@ absl::AnyInvocable<void(absl::StatusOr<Responses>)> CreateInternalCallback(
     absl::AnyInvocable<void(absl::StatusOr<Message>)> user_callback,
     absl::AnyInvocable<void()> cancel_callback,
     absl::AnyInvocable<void(Message)> complete_message_callback,
-    const std::optional<std::string>& open_channel_name) {
+    const std::optional<std::string>& open_channel_name,
+    absl::AnyInvocable<void(std::string channel_end_delimiter)>
+        channel_budget_exceeded_callback) {
   auto channels = GetChannels(model_data_processor, custom_channels);
 
   bool initial_inside_channel = false;
   std::string initial_active_channel_end;
   std::string initial_active_channel_name;
+  std::optional<int> initial_active_channel_max_tokens = std::nullopt;
 
   if (open_channel_name.has_value()) {
     auto open_channel_it = std::find_if(
@@ -261,6 +266,7 @@ absl::AnyInvocable<void(absl::StatusOr<Responses>)> CreateInternalCallback(
       initial_inside_channel = true;
       initial_active_channel_end = open_channel_it->end;
       initial_active_channel_name = open_channel_it->channel_name;
+      initial_active_channel_max_tokens = open_channel_it->max_tokens;
     }
   }
 
@@ -268,6 +274,8 @@ absl::AnyInvocable<void(absl::StatusOr<Responses>)> CreateInternalCallback(
           user_callback = std::move(user_callback),
           cancel_callback = std::move(cancel_callback),
           complete_message_callback = std::move(complete_message_callback),
+          channel_budget_exceeded_callback =
+              std::move(channel_budget_exceeded_callback),
           accumulated_response_text = std::string(), cursor = size_t(0),
           channels = std::move(channels),
           inside_channel = initial_inside_channel,
@@ -275,18 +283,35 @@ absl::AnyInvocable<void(absl::StatusOr<Responses>)> CreateInternalCallback(
           active_channel_start_pos = size_t(0),
           active_channel_start_size = size_t(0),
           active_channel_name = std::move(initial_active_channel_name),
+          active_channel_max_tokens =
+              std::move(initial_active_channel_max_tokens),
+          channel_token_count = 0,
+          budget_exceeded = false,
           open_channel_name](absl::StatusOr<Responses> responses) mutable {
     if (!responses.ok()) {
       // If the error is due to cancellation, then we should trigger the cancel
       // callback for removing the last message from the history.
-      if (cancel_callback && absl::IsCancelled(responses.status())) {
-        cancel_callback();
+      if (absl::IsCancelled(responses.status())) {
+        // If the cancellation was triggered by a channel budget being exceeded,
+        // do not invoke cancel callback (which pops history). The conversation
+        // layer will handle the prefill-restart flow.
+        if (budget_exceeded) {
+          return;
+        }
+        if (cancel_callback) {
+          cancel_callback();
+        }
       }
       user_callback(responses.status());
       return;
     }
 
     if (responses->GetTaskState() == TaskState::kCancelled) {
+      // If the cancellation was trigerred by a channel budget being exceeded,
+      // do not invoke cancel_callback. The conversation layer handles it.
+      if (budget_exceeded) {
+        return;
+      }
       if (cancel_callback) {
         cancel_callback();
       }
@@ -344,6 +369,8 @@ absl::AnyInvocable<void(absl::StatusOr<Responses>)> CreateInternalCallback(
             active_channel_start_pos = channel_start_pos;
             active_channel_start_size = next_channel->start.size();
             active_channel_name = next_channel->channel_name;
+            active_channel_max_tokens = next_channel->max_tokens;
+            channel_token_count = 0;
 
             // For custom channels, move the cursor past the start delimiter so
             // that it is not included in the resulting streamed content.
@@ -390,6 +417,41 @@ absl::AnyInvocable<void(absl::StatusOr<Responses>)> CreateInternalCallback(
         }
 
         if (inside_channel) {
+          // Count tokens for named channels with a budget.
+          if (!active_channel_name.empty()) {
+            channel_token_count++;
+            if (active_channel_max_tokens.has_value() &&
+                channel_token_count > *active_channel_max_tokens) {
+              // Budget exceeded. Inject the end delimiter into the
+              // accumulate text so that the channel is properly closed.
+              accumulated_response_text += active_channel_end;
+              inside_channel = false;
+              active_channel_max_tokens = std::nullopt;
+
+              // Flush any remaining channel content up to the injecte end
+              // delimiter.
+              size_t end_pos = accumulated_response_text.size() -
+                               active_channel_end.size();
+              if (end_pos > cursor) {
+                SendMessageToChannel(
+                    user_callback,
+                    absl::string_view(accumulated_response_text)
+                        .substr(cursor, end_pos - cursor),
+                    active_channel_name);
+              }
+              cursor = accumulated_response_text.size();
+
+              // Signal the conversation layer to cancel decode, prefill the
+              // end delimiter, and restart decode.
+              budget_exceeded = true;
+              if (channel_budget_exceeded_callback) {
+                channel_budget_exceeded_callback(active_channel_end);
+              }
+              // Stop processing - decode will be cancelled.
+              break;
+            }
+          }
+
           // Look for channel end.
           size_t search_start =
               std::max(static_cast<size_t>(cursor),

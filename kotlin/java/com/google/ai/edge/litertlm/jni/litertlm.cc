@@ -884,7 +884,7 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateConversation)(
     jboolean enable_constrained_decoding,
     jboolean filter_channel_content_from_kv_cache,
     jstring overwrite_prompt_template, jstring lora_path_str,
-    jstring audio_lora_path_str) {
+    jstring audio_lora_path_str, jint max_thinking_tokens) {
   Engine* engine = reinterpret_cast<Engine*>(engine_pointer);
 
   // Create a native SessionConfig
@@ -968,6 +968,11 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateConversation)(
           .SetFilterChannelContentFromKvCache(
               filter_channel_content_from_kv_cache);
 
+  if (max_thinking_tokens > 0) {
+    conversation_config_builder.SetMaxThinkingTokens(
+        static_cast<int>(max_thinking_tokens));
+  }
+
   // Set the channels, if provided.
   // If channels is nullptr, the Conversation will use the channels defined in
   // the LlmMetadata or the default channels for the model type.
@@ -982,9 +987,15 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateConversation)(
     std::vector<litert::lm::Channel> channels;
     if (channels_json.is_array()) {
       for (const auto& channel_item : channels_json) {
-        channels.push_back({channel_item["channel_name"].get<std::string>(),
-                            channel_item["start"].get<std::string>(),
-                            channel_item["end"].get<std::string>()});
+        litert::lm::Channel channel;
+        channel.channel_name = channel_item["channel_name"].get<std::string>();
+        channel.start = channel_item["start"].get<std::string>();
+        channel.end = channel_item["end"].get<std::string>();
+        if (channel_item.contains("max_tokens") &&
+            !channel_item["max_tokens"].is_null()) {
+          channel.max_tokens = channel_item["max_tokens"].get<int>();
+        }
+        channels.push_back(std::move(channel));
       }
     }
     conversation_config_builder.SetChannels(channels);

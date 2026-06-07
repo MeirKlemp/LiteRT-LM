@@ -187,13 +187,21 @@ class ConversationConfig {
       return *this;
     }
 
+    // Sets the maximum number of tokens for the thinking/thought channel.
+    // When the limit is reached during decode, the channel is cloased and
+    // normal response generation resumes. A value <= 0 means no limit.
+    Builder& SetMaxThinkingTokens(int max_thinking_tokens) {
+      max_thinking_tokens_ = max_thinking_tokens;
+      return *this;
+    }
+
     absl::StatusOr<ConversationConfig> Build(const Engine& engine) {
       return ConversationConfig::CreateInternal(
           engine, session_config_, preface_, overwrite_prompt_template_,
           overwrite_processor_config_, enable_constrained_decoding_,
           prefill_preface_on_init_, constraint_provider_config_, channels_,
           filter_channel_content_from_kv_cache_,
-          return_error_on_parse_failure_);
+          return_error_on_parse_failure_, max_thinking_tokens_);
     }
 
     // Returns a unique pointer to a ConversationConfig.
@@ -214,6 +222,7 @@ class ConversationConfig {
     std::optional<std::vector<Channel>> channels_ = std::nullopt;
     bool filter_channel_content_from_kv_cache_ = false;
     bool return_error_on_parse_failure_ = true;
+    int max_thinking_tokens_ = 0;
   };
 
   // Returns the constrained decoding config.
@@ -260,7 +269,8 @@ class ConversationConfig {
           std::nullopt,
       std::optional<std::vector<Channel>> channels = std::nullopt,
       bool filter_channel_content_from_kv_cache = false,
-      bool return_error_on_parse_failure = true);
+      bool return_error_on_parse_failure = true,
+      int max_thinking_tokens = 0);
 
   explicit ConversationConfig(SessionConfig session_config, Preface preface,
                               PromptTemplate prompt_template,

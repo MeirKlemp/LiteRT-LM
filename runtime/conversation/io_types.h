@@ -15,6 +15,7 @@
 #ifndef THIRD_PARTY_ODML_LITERT_LM_RUNTIME_CONVERSATION_IO_TYPES_H_
 #define THIRD_PARTY_ODML_LITERT_LM_RUNTIME_CONVERSATION_IO_TYPES_H_
 
+#include <optional>
 #include <ostream>
 #include <string>
 #include <variant>
@@ -51,6 +52,10 @@ struct Channel {
 
   // A string that marks the end of the channel, e.g. "<channel|>".
   std::string end;
+
+  // The maximum number of tokens to generate for this channel.
+  // If nullopt, there is no limit.
+  std::optional<int> max_tokens = std::nullopt;
 };
 
 // Preface is the initial messages, tools and extra context for the

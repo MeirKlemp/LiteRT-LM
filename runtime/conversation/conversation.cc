@@ -103,7 +103,8 @@ absl::StatusOr<ConversationConfig> ConversationConfig::CreateInternal(
     std::optional<ConstraintProviderConfig> constraint_provider_config,
     std::optional<std::vector<Channel>> overwrite_channels,
     bool filter_channel_content_from_kv_cache,
-    bool return_error_on_parse_failure) {
+    bool return_error_on_parse_failure,
+    int max_thinking_tokens) {
   if (preface.has_value() && !std::holds_alternative<JsonPreface>(*preface)) {
     return absl::InvalidArgumentError("Only JsonPreface is supported for now.");
   }
@@ -151,6 +152,16 @@ absl::StatusOr<ConversationConfig> ConversationConfig::CreateInternal(
     if (channel.channel_name.empty()) {
       return absl::InvalidArgumentError(
           "Custom channel must have a non-empty channel_name.");
+    }
+  }
+
+  // Apply max_thinking_tokens to the "thought" channel if specified.
+  if (max_thinking_tokens > 0) {
+    for (auto& channel : channels) {
+      if (channel.channel_name == "thought") {
+        channel.max_tokens = max_thinking_tokens;
+        break;
+      }
     }
   }
 
@@ -545,19 +556,123 @@ absl::Status Conversation::SendMessageAsync(
     this->history_.pop_back();
   };
 
+  ASSIGN_OR_RETURN(
+      auto decode_config,
+      CreateDecodeConfig(std::move(optional_args.decoding_constraint),
+                         optional_args.max_output_tokens));
+
+  // Shared state for the channel-budget-exceeded -> cancel -> prefill -> restart
+  // flow. The decode task controller is stored here so the budget callback can
+  // cancel the in-flight decode.
+  auto decode_task_controller_ptr =
+      std::make_shared<std::unique_ptr<Engine::Session::TaskController>>();
+
+  // The budget_exceeded callback is called by CreateInternalCallback when a
+  // Channel's max_tokens budget is exceeded. It cancels the current decode,
+  // prefills the channel end delimiter into the KV cache (so the model
+  // "sees" the channel as closed), and restarts decode.
+  auto shared_user_callback =
+      std::make_shared<absl::AnyInvocable<void(absl::StatusOr<Message>)>>(
+          std::move(user_callback));
+  auto shared_complete_message_callback =
+      std::make_shared<absl::AnyInvocable<void(Message)>>(
+          std::move(complete_message_callback));
+  auto shared_cancel_callback =
+      std::make_shared<absl::AnyInvocable<void()>>(
+          std::move(cancel_callback));
+
+  absl::AnyInvocable<void(std::string)> channel_budget_exceeded_callback =
+      [this, decode_task_controller_ptr, shared_user_callback,
+      shared_complete_message_callback, shared_cancel_callback,
+      decode_config, open_channel_name,
+      args = optional_args.args.value_or(std::monostate()),
+      task_group_id = optional_args.task_group_id](
+         std::string channel_end_delimiter) mutable {
+       // Cancel the current decode.
+       if (*decode_task_controller_ptr != nullptr) {
+         (*decode_task_controller_ptr)->Cancel().IgnoreError();
+       }
+
+       // Prefill the end delimiter so the model sees the channel as closed.
+       auto end_delimiter_inputs =
+           model_data_processor_->ToInputDataVector(
+               channel_end_delimiter, nlohmann::ordered_json::array(),
+               std::monostate());
+       if (!end_delimiter_inputs.ok()) {
+         (*shared_user_callback)(end_delimiter_inputs.status());
+         return;
+       }
+
+       // Create a new internal callback for the restarted decode. This one
+       // starts outside any channel (open_channel_name = nullopt) and has no
+       // budget callback (we only enforce budget once per channel).
+       auto restart_callback =
+           std::make_shared<
+               absl::AnyInvocable<void(absl::StatusOr<Responses>)>>(
+               CreateInternalCallback(
+                   *model_data_processor_, args, config_.GetChannels(),
+                   [cb = shared_user_callback](
+                       absl::StatusOr<Message> message) { (*cb)(message); },
+                   [cb = shared_cancel_callback]() { (*cb)(); },
+                   [cb = shared_complete_message_callback](
+                       Message message) { (*cb)(std::move(message)); },
+                   /*open_channel_name=*/std::nullopt,
+                   /*channel_budget_exceeded_callback=*/nullptr));
+
+       // Prefill the end delimiter, then restart decode.
+       auto prefill_result = session_->RunPrefillAsync(
+           *end_delimiter_inputs,
+           [this, restart_callback, decode_config,
+            task_group_id](absl::StatusOr<Responses> responses) mutable {
+             auto status = IgnoreEmptyInputError(responses.status());
+             if (!status.ok()) {
+               (*restart_callback)(responses.status());
+               return;
+             }
+             if (responses.ok() &&
+                 responses->GetTaskState() == TaskState::kCancelled) {
+               (*restart_callback)(responses);
+               return;
+             }
+             if (IsEmptyInputError(responses.status()) ||
+                 responses->GetTaskState() == TaskState::kDone) {
+               auto decode_result = session_->RunDecodeAsync(
+                   [restart_callback](
+                       absl::StatusOr<Responses> responses) {
+                     (*restart_callback)(responses);
+                   },
+                   decode_config);
+               if (decode_result.ok()) {
+                 AddTaskController(task_group_id,
+                                   std::move(*decode_result));
+               } else {
+                 (*restart_callback)(decode_result.status());
+               }
+             }
+           });
+       if (prefill_result.ok()) {
+         AddTaskController(task_group_id, std::move(*prefill_result));
+       } else {
+         (*restart_callback)(prefill_result.status());
+       }
+     };
+
+
   auto internal_callback =
       std::make_shared<absl::AnyInvocable<void(absl::StatusOr<Responses>)>>(
           CreateInternalCallback(
               *model_data_processor_,
               optional_args.args.value_or(std::monostate()),
-              config_.GetChannels(), std::move(user_callback),
-              std::move(cancel_callback), std::move(complete_message_callback),
-              open_channel_name));
-
-  ASSIGN_OR_RETURN(
-      auto decode_config,
-      CreateDecodeConfig(std::move(optional_args.decoding_constraint),
-                         optional_args.max_output_tokens));
+              config_.GetChannels(),
+              [cb = shared_user_callback](absl::StatusOr<Message> message) {
+                (*cb)(message);
+              },
+              [cb = shared_cancel_callback]() { (*cb)(); },
+              [cb = shared_complete_message_callback](Message message) {
+                (*cb)(std::move(message));
+              },
+              open_channel_name,
+              std::move(channel_budget_exceeded_callback)));
 
   std::optional<std::string> task_group_id = optional_args.task_group_id;
 
@@ -566,12 +681,14 @@ absl::Status Conversation::SendMessageAsync(
   // not empty, this lambda is called after refill_session_inputs is prefilled.
   auto run_prefill = [this, session_inputs = std::move(session_inputs),
                       internal_callback, decode_config,
+                      decode_task_controller_ptr,
                       optional_args =
                           std::move(optional_args)]() -> absl::Status {
     ASSIGN_OR_RETURN(
         auto prefill_task_controller,
         session_->RunPrefillAsync(
             session_inputs, [this, callback = internal_callback, decode_config,
+                             decode_task_controller_ptr,
                              task_group_id = optional_args.task_group_id](
                                 absl::StatusOr<Responses> responses) mutable {
               // First, check if prefill returned an error. Ignore errors
@@ -603,8 +720,9 @@ absl::Status Conversation::SendMessageAsync(
                 // to our map if a task_group_id was provided, so it can be
                 // cancelled later.
                 if (decode_task_controller.ok()) {
-                  AddTaskController(task_group_id,
-                                    std::move(*decode_task_controller));
+                  // Store the controller so the budget-exceeded callback can
+                  // cancel this decode.
+                  *decode_task_controller_ptr = std::move(*decode_task_controller);
                 } else {
                   // If !decode_task_controller.ok(), it means
                   // RunDecodeAsync failed to schedule. Invoke the callback
