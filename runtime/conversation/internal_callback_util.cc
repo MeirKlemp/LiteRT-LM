@@ -286,32 +286,18 @@ absl::AnyInvocable<void(absl::StatusOr<Responses>)> CreateInternalCallback(
           active_channel_max_tokens =
               std::move(initial_active_channel_max_tokens),
           channel_token_count = 0,
-          budget_exceeded = false,
           open_channel_name](absl::StatusOr<Responses> responses) mutable {
     if (!responses.ok()) {
       // If the error is due to cancellation, then we should trigger the cancel
       // callback for removing the last message from the history.
-      if (absl::IsCancelled(responses.status())) {
-        // If the cancellation was triggered by a channel budget being exceeded,
-        // do not invoke cancel callback (which pops history). The conversation
-        // layer will handle the prefill-restart flow.
-        if (budget_exceeded) {
-          return;
-        }
-        if (cancel_callback) {
-          cancel_callback();
-        }
+      if (cancel_callback && absl::IsCancelled(responses.status())) {
+        cancel_callback();
       }
       user_callback(responses.status());
       return;
     }
 
     if (responses->GetTaskState() == TaskState::kCancelled) {
-      // If the cancellation was trigerred by a channel budget being exceeded,
-      // do not invoke cancel_callback. The conversation layer handles it.
-      if (budget_exceeded) {
-        return;
-      }
       if (cancel_callback) {
         cancel_callback();
       }
@@ -443,7 +429,6 @@ absl::AnyInvocable<void(absl::StatusOr<Responses>)> CreateInternalCallback(
 
               // Signal the conversation layer to cancel decode, prefill the
               // end delimiter, and restart decode.
-              budget_exceeded = true;
               if (channel_budget_exceeded_callback) {
                 channel_budget_exceeded_callback(active_channel_end);
               }

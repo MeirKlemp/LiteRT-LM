@@ -644,6 +644,21 @@ class Conversation {
   absl::StatusOr<std::vector<InputData>> RewindAndGetInputDataVector(
       const OptionalArgs& optional_args = OptionalArgs());
 
+  // Prefills the channel end delimiter into the KV cache and restarts decode.
+  // Called after a channel budget is exceeded and the decode task has been
+  // cancelled and fully released. This makes the model "see" the channel as
+  // properly closed, then continues generating outside ethe channel.
+  void PrefillEndDelimiterAndRestartDecode(
+      const std::string& end_delimiter, const DecodeConfig& decode_config,
+      DataProcessorArguments args,
+      std::shared_ptr<absl::AnyInvocable<void(absl::StatusOr<Message>)>>
+          shared_user_callback,
+      std::shared_ptr<absl::AnyInvocable<void(Message)>>
+          shared_complete_message_callback,
+      std::shared_ptr<absl::AnyInvocable<void()>>
+          shared_cancel_callback,
+      const std::optional<std::string>& task_group_id);
+
   // Keep a reference to the creator engine to enable access to the shared
   // resources that might be required for features like cloning.
   Engine& engine_;
