@@ -1,0 +1,22 @@
+export ANDROID_NDK_HOME=~/Dev/LiteRT-LM/android-ndk-r27/
+export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
+
+./bazelisk-linux-amd64 build -c opt --config=android_arm64 --cxxopt=-std=c++20 --linkopt=-Wl,-z,max-page-size=16384 \
+   //kotlin/java/com/google/ai/edge/litertlm/jni:litertlm_jni
+
+./bazelisk-linux-amd64 build -c opt --config=android_arm64 --cxxopt=-std=c++20 //kotlin/java/com/google/ai/edge/litertlm:litertlm-jvm
+
+LITERT_QAIRT_SDK=~/Downloads/v2.46.0.260424/ ./bazelisk-linux-amd64 build -c opt --config=android_arm64 --cxxopt=-std=c++20 \
+   @litert//litert/vendors/qualcomm/dispatch:dispatch_api_so
+
+LITERT_QAIRT_SDK=~/Downloads/v2.46.0.260424/ ./bazelisk-linux-amd64 build -c opt --config=android_arm64 --cxxopt=-std=c++20 \
+   @litert//litert/c:litert_runtime_c_api_so
+
+sudo cp bazel-bin/kotlin/java/com/google/ai/edge/litertlm/jni/liblitertlm_jni.so aar_staging/jni/arm64-v8a/
+sudo cp bazel-bin/kotlin/java/com/google/ai/edge/litertlm/litertlm-jvm.jar aar_staging/classes.jar
+sudo cp bazel-bin/external/litert/litert//vendors/qualcomm/dispatch/libLiteRtDispatch_Qualcomm.so aar_staging/jni/arm64-v8a/
+sudo cp bazel-bin/external/litert/litert/c/libLiteRt.so aar_staging/jni/arm64-v8a/
+cp prebuilt/android_arm64/*.so aar_staging/jni/arm64-v8a/
+
+cd aar_staging/ && zip -r ../litertlm-android.aar AndroidManifest.xml classes.jar jni/ && cd ..
+
