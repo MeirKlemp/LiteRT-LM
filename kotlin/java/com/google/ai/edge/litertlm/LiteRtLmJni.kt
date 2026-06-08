@@ -239,6 +239,10 @@ internal object LiteRtLmJni {
    * @param callback The callback to receive the streaming responses.
    * @param visualTokenBudget The visual token budget. Only supported by Gemma4 currently. Null for
    *   default.
+   * @param constraintType The type of decoding constraint (0=Regex, 1=JsonSchema, 2=Lark), or -1
+   *   for no constraint.
+   * @param constraintString The constraint string (regex patter, JSON schema, or Lark grammmar).
+   *   Null if no constraint.
    */
   external fun nativeSendMessageAsync(
     conversationPointer: Long,
@@ -246,6 +250,8 @@ internal object LiteRtLmJni {
     extraContextJsonString: String,
     callback: JniMessageCallback,
     visualTokenBudget: Int?,
+    constraintType: Int,
+    constraintString: String?,
   )
 
   /**
@@ -257,6 +263,10 @@ internal object LiteRtLmJni {
    *   format.
    * @param visualTokenBudget The visual token budget. Only supported by Gemma4 currently. Null for
    *   default.
+   * @param constraintType The type of decoding constraint (0=Regex, 1=JsonSchema, 2=Lark), or -1
+   *   for no constraint.
+   * @param constraintString The constraint string (regex patter, JSON schema, or Lark grammmar).
+   *   Null if no constraint.
    * @return The response message in JSON string format.
    */
   external fun nativeSendMessage(
@@ -264,6 +274,8 @@ internal object LiteRtLmJni {
     messageJsonString: String,
     extraContextJsonString: String,
     visualTokenBudget: Int?,
+    constraintType: Int,
+    constraintString: String?,
   ): String
 
   /**

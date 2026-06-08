@@ -87,17 +87,24 @@ class Conversation(
    *
    * @param message The message to send to the model.
    * @param extraContext Optional context used for prompt template rendering.
+   * @param decodingConstraint Optional constraint to restrict the model's output format.
    * @return The model's response message.
    * @throws IllegalStateException if the conversation is not alive, if the native layer returns an
    *   invalid response, or if the tool call limit is exceeded.
    * @throws LiteRtLmJniException if an error occurs during the native call.
    */
-  fun sendMessage(message: Message, extraContext: Map<String, Any> = emptyMap()): Message {
+  fun sendMessage(
+    message: Message,
+    extraContext: Map<String, Any> = emptyMap(),
+    decodingConstraint: DecodingConstraint? = null,
+  ): Message {
     checkIsAlive()
 
     var currentMessageJson = message.toJson()
     val extraContextJsonString = extraContext.toJsonObject().toString()
     val visualTokenBudget = @OptIn(ExperimentalApi::class) ExperimentalFlags.visualTokenBudget
+    val constraintType = decodingConstraint?.typeId ?: -1
+    val constraintString = decodingConstraint?.constraintString
 
     for (i in 0..<RECURRING_TOOL_CALL_LIMIT) {
       val responseJsonString =
@@ -106,6 +113,8 @@ class Conversation(
           currentMessageJson.toString(),
           extraContextJsonString,
           visualTokenBudget,
+          constraintType,
+          constraintString,
         )
       val responseJsonObject = JsonParser.parseString(responseJsonString).asJsonObject
 
@@ -134,13 +143,18 @@ class Conversation(
    *
    * @param contents The list of contents to send to the model.
    * @param extraContext Optional context used for prompt template rendering.
+   * @param decodingConstraint Optional constraint to restrict the model's output format.
    * @return The model's response message.
    * @throws IllegalStateException if the conversation is not alive, if the native layer returns an
    *   invalid response, or if the tool call limit is exceeded.
    * @throws LiteRtLmJniException if an error occurs during the native call.
    */
-  fun sendMessage(contents: Contents, extraContext: Map<String, Any> = emptyMap()): Message {
-    return sendMessage(Message.user(contents), extraContext)
+  fun sendMessage(
+    contents: Contents,
+    extraContext: Map<String, Any> = emptyMap(),
+    decodingConstraint: DecodingConstraint? = null,
+  ): Message {
+    return sendMessage(Message.user(contents), extraContext, decodingConstraint)
   }
 
   /**
@@ -153,13 +167,18 @@ class Conversation(
    *
    * @param text The text to send to the model.
    * @param extraContext Optional context used for prompt template rendering.
+   * @param decodingConstraint Optional constraint to restrict the model's output format.
    * @return The model's response message.
    * @throws IllegalStateException if the conversation is not alive, if the native layer returns an
    *   invalid response, or if the tool call limit is exceeded.
    * @throws LiteRtLmJniException if an error occurs during the native call.
    */
-  fun sendMessage(text: String, extraContext: Map<String, Any> = emptyMap()): Message =
-    sendMessage(Contents.of(text), extraContext)
+  fun sendMessage(
+    text: String,
+    extraContext: Map<String, Any> = emptyMap(),
+    decodingConstraint: DecodingConstraint? = null,
+  ): Message =
+    sendMessage(Contents.of(text), extraContext, decodingConstraint)
 
   /**
    * Send a message to the model and returns the response async with a callback.
@@ -172,6 +191,7 @@ class Conversation(
    * @param message The message to send to the model.
    * @param callback The callback to receive the streaming responses.
    * @param extraContext Optional context used for prompt template rendering.
+   * @param decodingConstraint Optional constraint to restrict the model's output format.
    * @throws IllegalStateException if the conversation has already been closed or the content is
    *   empty.
    */
@@ -179,11 +199,14 @@ class Conversation(
     message: Message,
     callback: MessageCallback,
     extraContext: Map<String, Any> = emptyMap(),
+    decodingConstraint: DecodingConstraint? = null,
   ) {
     checkIsAlive()
 
     val extraContextJsonString = extraContext.toJsonObject().toString()
     val visualTokenBudget = @OptIn(ExperimentalApi::class) ExperimentalFlags.visualTokenBudget
+    val constraintType = decodingConstraint?.typeId ?: -1
+    val constraintString = decodingConstraint?.constraintString
 
     val jniCallback = JniMessageCallbackImpl(callback)
     LiteRtLmJni.nativeSendMessageAsync(
@@ -192,6 +215,8 @@ class Conversation(
       extraContextJsonString,
       jniCallback,
       visualTokenBudget,
+      constraintType,
+      constraintString,
     )
   }
 
@@ -206,6 +231,7 @@ class Conversation(
    * @param contents The list of contents to send to the model.
    * @param callback The callback to receive the streaming responses.
    * @param extraContext Optional context used for prompt template rendering.
+   * @param decodingConstraint Optional constraint to restrict the model's output format.
    * @throws IllegalStateException if the conversation has already been closed or the content is
    *   empty.
    */
@@ -213,7 +239,8 @@ class Conversation(
     contents: Contents,
     callback: MessageCallback,
     extraContext: Map<String, Any> = emptyMap(),
-  ) = sendMessageAsync(Message.user(contents), callback, extraContext)
+    decodingConstraint: DecodingConstraint? = null,
+  ) = sendMessageAsync(Message.user(contents), callback, extraContext, decodingConstraint)
 
   /**
    * Send a text to the model and returns the response async with a callback.
@@ -226,6 +253,7 @@ class Conversation(
    * @param text The text to send to the model.
    * @param callback The callback to receive the streaming responses.
    * @param extraContext Optional context used for prompt template rendering.
+   * @param decodingConstraint Optional constraint to restrict the model's output format.
    * @throws IllegalStateException if the conversation has already been closed or the content is
    *   empty.
    */
@@ -233,7 +261,8 @@ class Conversation(
     text: String,
     callback: MessageCallback,
     extraContext: Map<String, Any> = emptyMap(),
-  ) = sendMessageAsync(Contents.of(text), callback, extraContext)
+    decodingConstraint: DecodingConstraint? = null,
+  ) = sendMessageAsync(Contents.of(text), callback, extraContext, decodingConstraint)
 
   /**
    * Sends a message to the model and returns the response async as a [Flow].
@@ -245,6 +274,7 @@ class Conversation(
    *
    * @param message The message to send to the model.
    * @param extraContext Optional context used for prompt template rendering.
+   * @param decodingConstraint Optional constraint to restrict the model's output format.
    * @return A Flow of messages representing the model's response.
    * @throws IllegalStateException if the conversation has already been closed or the content is
    *   empty.
@@ -252,6 +282,7 @@ class Conversation(
   fun sendMessageAsync(
     message: Message,
     extraContext: Map<String, Any> = emptyMap(),
+    decodingConstraint: DecodingConstraint? = null,
   ): Flow<Message> = callbackFlow {
     sendMessageAsync(
       message,
@@ -269,6 +300,7 @@ class Conversation(
         }
       },
       extraContext,
+      decodingConstraint,
     )
     awaitClose {}
   }
@@ -283,6 +315,7 @@ class Conversation(
    *
    * @param contents The list of contents to send to the model.
    * @param extraContext Optional context used for prompt template rendering.
+   * @param decodingConstraint Optional constraint to restrict the model's output format.
    * @return A Flow of messages representing the model's response.
    * @throws IllegalStateException if the conversation has already been closed or the content is
    *   empty.
@@ -290,7 +323,8 @@ class Conversation(
   fun sendMessageAsync(
     contents: Contents,
     extraContext: Map<String, Any> = emptyMap(),
-  ): Flow<Message> = sendMessageAsync(Message.user(contents), extraContext)
+    decodingConstraint: DecodingConstraint? = null,
+  ): Flow<Message> = sendMessageAsync(Message.user(contents), extraContext, decodingConstraint)
 
   /**
    * Sends a text to the model and returns the response async as a [Flow].
@@ -302,12 +336,17 @@ class Conversation(
    *
    * @param text The text to send to the model.
    * @param extraContext Optional context used for prompt template rendering.
+   * @param decodingConstraint Optional constraint to restrict the model's output format.
    * @return A Flow of messages representing the model's response.
    * @throws IllegalStateException if the conversation has already been closed or the content is
    *   empty.
    */
-  fun sendMessageAsync(text: String, extraContext: Map<String, Any> = emptyMap()): Flow<Message> =
-    sendMessageAsync(Contents.of(text), extraContext)
+  fun sendMessageAsync(
+    text: String,
+    extraContext: Map<String, Any> = emptyMap(),
+    decodingConstraint: DecodingConstraint? = null,
+  ): Flow<Message> =
+    sendMessageAsync(Contents.of(text), extraContext, decodingConstraint)
 
   private fun handleToolCalls(toolCallsJsonObject: JsonObject): JsonObject {
     val toolCallsJSONArray = toolCallsJsonObject.getAsJsonArray("tool_calls")
@@ -377,6 +416,8 @@ class Conversation(
           "{}",
           this@JniMessageCallbackImpl,
           @OptIn(ExperimentalApi::class) ExperimentalFlags.visualTokenBudget,
+          -1,
+          null,
         )
         pendingToolResponseJSONMessage = null // Clear after sending
       } else {

@@ -30,6 +30,8 @@
 #include "nlohmann/json_fwd.hpp"  // from @nlohmann_json
 #include "litert/cc/internal/scoped_file.h"  // from @litert
 #include "runtime/components/prompt_template.h"
+#include "runtime/components/constrained_decoding/constraint_provider_config.h"
+#include "runtime/components/constrained_decoding/llg_constraint_config.h"
 #include "runtime/conversation/conversation.h"
 #include "runtime/conversation/io_types.h"
 #include "runtime/conversation/model_data_processor/config_registry.h"
@@ -968,6 +970,14 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateConversation)(
           .SetFilterChannelContentFromKvCache(
               filter_channel_content_from_kv_cache);
 
+  // Set the constraint provider config to LlGuidance when constrained decoding
+  // is enabled, so that per-message constraints (regex, JSON schema, Lark) can
+  // be used.
+  if (enable_constrained_decoding) {
+    conversation_config_builder.SetConstraintProviderConfig(
+        litert::lm::LlGuidanceConfig{});
+  }
+
   if (max_thinking_tokens > 0) {
     conversation_config_builder.SetMaxThinkingTokens(
         static_cast<int>(max_thinking_tokens));
@@ -1040,7 +1050,8 @@ LITERTLM_JNIEXPORT void JNICALL JNI_METHOD(nativeDeleteConversation)(
 LITERTLM_JNIEXPORT void JNICALL JNI_METHOD(nativeSendMessageAsync)(
     JNIEnv* env, jclass thiz, jlong conversation_pointer,
     jstring messageJSONString, jstring extraContextJsonString, jobject callback,
-    jobject visual_token_budget) {
+    jobject visual_token_budget, jint constraint_type,
+    jstring constraint_string) {
   JavaVM* jvm = nullptr;
   if (env->GetJavaVM(&jvm) != JNI_OK) {
     ThrowLiteRtLmJniException(env, "Failed to get JavaVM");
@@ -1064,6 +1075,17 @@ LITERTLM_JNIEXPORT void JNICALL JNI_METHOD(nativeSendMessageAsync)(
   auto args = GetDataProcessorArguments(env, conversation, visual_token_budget);
   if (args.has_value()) {
     optional_args.args = std::move(args);
+  }
+
+  if (constraint_type >= 0 && constraint_string != nullptr) {
+    const char* constraint_chars =
+        env->GetStringUTFChars(constraint_string, nullptr);
+    litert::lm::LlGuidanceConstraintArg constraint_arg;
+    constraint_arg.constraint_type =
+        static_cast<litert::lm::LlgConstraintType>(constraint_type);
+    constraint_arg.constraint_string = std::string(constraint_chars);
+    env->ReleaseStringUTFChars(constraint_string, constraint_chars);
+    optional_args.decoding_constraint = constraint_arg;
   }
 
   jobject callback_global = env->NewGlobalRef(callback);
@@ -1149,7 +1171,8 @@ LITERTLM_JNIEXPORT void JNICALL JNI_METHOD(nativeSendMessageAsync)(
 LITERTLM_JNIEXPORT jstring JNICALL JNI_METHOD(nativeSendMessage)(
     JNIEnv* env, jclass thiz, jlong conversation_pointer,
     jstring messageJSONString, jstring extraContextJsonString,
-    jobject visual_token_budget) {
+    jobject visual_token_budget, jint constraint_type,
+    jstring constraint_string) {
   Conversation* conversation =
       reinterpret_cast<Conversation*>(conversation_pointer);
 
@@ -1167,6 +1190,17 @@ LITERTLM_JNIEXPORT jstring JNICALL JNI_METHOD(nativeSendMessage)(
   auto args = GetDataProcessorArguments(env, conversation, visual_token_budget);
   if (args.has_value()) {
     optional_args.args = std::move(args);
+  }
+
+  if (constraint_type >= 0 && constraint_string != nullptr) {
+    const char* constraint_chars =
+        env->GetStringUTFChars(constraint_string, nullptr);
+    litert::lm::LlGuidanceConstraintArg constraint_arg;
+    constraint_arg.constraint_type =
+        static_cast<litert::lm::LlgConstraintType>(constraint_type);
+    constraint_arg.constraint_string = std::string(constraint_chars);
+    env->ReleaseStringUTFChars(constraint_string, constraint_chars);
+    optional_args.decoding_constraint = constraint_arg;
   }
 
   auto response =

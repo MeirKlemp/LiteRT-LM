@@ -120,6 +120,8 @@ data class EngineConfig(
  *   channels will be disabled.
  * @property maxThinkingTokens The maximum number of tokens for the thinking/thought channel.
  * @property extraContext Optional context passed to the prompt template rendering.
+ * @property enableConstrainedDecoding Whether to enable constraint decoding for this conversation.
+ *   Must be true to use [DecodingConstraint] when sending messages.
  */
 data class ConversationConfig
 @JvmOverloads
@@ -133,6 +135,7 @@ constructor(
   val maxThinkingTokens: Int? = null,
   val extraContext: Map<String, Any> = emptyMap(),
   val loraConfig: LoraConfig? = null,
+  val enableConstrainedDecoding: Boolean = false,
 )
 
 /**
@@ -175,3 +178,44 @@ data class SessionConfig(
   val samplerConfig: SamplerConfig? = null,
   val loraConfig: LoraConfig? = null,
 )
+
+/**
+ * Represents a constraint for constrained decoding.
+ *
+ * Constrainted decoding restricts the model's output to conform to a specified format, such as a
+ * regular expression, JSON schema, or a Lark grammar.
+ */
+sealed class DecodingConstraint(internal val typeId: Int, val constraintString: String) {
+  /**
+   * Contraints model output to follow the given regular expression.
+   *
+   * @property pattern The regual expression pattern.
+   */
+  class Regex(pattern: String) : DecodingConstraint(TYPE_REGEX, pattern)
+
+  /**
+   * Contraints model output to follow the given JSON schema.
+   *
+   * See https://github.com/guidance-ai/llguidance/blobl/main/docs/json_schema.md for more
+   * information.
+   *
+   * @property schema The JSON schema string.
+   */
+  class JsonSchema(schema: String) : DecodingConstraint(TYPE_JSON_SCHEMA, schema)
+
+  /**
+   * Contraints model output to follow the given Lark grammar.
+   *
+   * See https://github.com/guidance-ai/llguidance/blobl/main/docs/synatx.md for more
+   * information.
+   *
+   * @property grammar The Lark grammar string.
+   */
+  class Lark(grammar: String) : DecodingConstraint(TYPE_LARK, grammar)
+
+  internal companion object {
+    const val TYPE_REGEX = 0
+    const val TYPE_JSON_SCHEMA = 1
+    const val TYPE_LARK = 2
+  }
+}

@@ -150,7 +150,8 @@ class Engine(val engineConfig: EngineConfig) : AutoCloseable {
           toolManager.getToolsDescription().toString(),
           channelsJson?.toString(),
           conversationConfig.extraContext.toJsonObject().toString(),
-          ExperimentalFlags.enableConversationConstrainedDecoding,
+          conversationConfig.enableConstrainedDecoding ||
+            ExperimentalFlags.enableConversationConstrainedDecoding,
           ExperimentalFlags.filterChannelContentFromKvCache,
           ExperimentalFlags.overwritePromptTemplate,
           conversationConfig.loraConfig?.loraPath,
